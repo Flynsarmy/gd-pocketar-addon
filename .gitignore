@@ -19,3 +19,5 @@ local.properties
 /samples/*/android/
 /harness/addons/*/bin/
 __pycache__/
+
+.DS_Store

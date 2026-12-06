@@ -6,6 +6,8 @@
 
 #include "ar_frame_packet.h"
 #include "ar_anchor_registry.h"
+#include "ar_image_registry.h"
+#include "ar_image_target.h"
 #include "pocketar.h"
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/xr_interface_extension.hpp>
@@ -29,6 +31,9 @@ protected:
 	};
 	ARAnchorRegistry anchors;
 	std::map<int64_t, SimulatedAnchor> simulated_anchors;
+	ARImageRegistry images;
+	std::vector<ARImageTargetData> image_targets;
+	Array image_target_errors;
 	Transform3D map_transform;
 	Ref<ARAnchorTracker> create_anchor_at(const Transform3D &p_pose, int64_t p_source_plane);
 	virtual bool anchor_plane_tracking(int64_t p_id) const;
@@ -64,6 +69,9 @@ public:
 	Ref<ARAnchorTracker> create_anchor_from_hit(const Ref<ARRaycastHit> &p_hit);
 	void remove_anchor(const Ref<ARAnchorTracker> &p_anchor);
 	bool owns_anchor(const Ref<ARAnchorTracker> &p_anchor) const { return anchors.owns(p_anchor); }
+	void set_image_targets(const Array &p_targets);
+	bool owns_image(const Ref<ARImageTracker> &p_image) const { return images.owns(p_image); }
+	Array get_image_trackers() const;
 	void mark_applied(const Ref<ARFramePacket> &p_packet);
 #ifdef DEBUG_ENABLED
 	int64_t set_debug_plane(const Transform3D &p_transform, const Vector2 &p_extents);

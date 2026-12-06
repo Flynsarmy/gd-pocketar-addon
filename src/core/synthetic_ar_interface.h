@@ -15,6 +15,7 @@ class SyntheticARInterface : public SimulatedARInterface {
 	Transform3D pose;
 	void activity_changed() override;
 	void make_packet(uint64_t p_tick);
+	void sample_images(const Ref<ARFramePacket> &p_packet);
 
 protected:
 	static void _bind_methods();

@@ -41,6 +41,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="projects-", dir=output))
     empty = work / "empty"
     sample = work / "tap_to_place"
+    image_sample = work / "image_tracking"
     with zipfile.ZipFile(args.package / f"pocketar-{version}.zip") as archive:
         archive.extractall(empty)
     # Android libraries ship inside the AAR; every other listed library must be in the ZIP.
@@ -49,6 +50,8 @@ def main():
         if not (empty / library).exists():
             raise SystemExit(f"Missing library in the ZIP: {library}")
     with zipfile.ZipFile(args.package / f"pocketar-tap-to-place-{version}.zip") as archive:
+        archive.extractall(work)
+    with zipfile.ZipFile(args.package / f"pocketar-image-tracking-{version}.zip") as archive:
         archive.extractall(work)
     presets = sample / "export_presets.cfg"
     presets.write_text(presets.read_text().replace("package/signed=true", "package/signed=false"))
@@ -69,7 +72,7 @@ driver/threads/thread_model=1
 viewport/hdr_2d=false
 anti_aliasing/quality/use_debanding=true
 ''')
-    for name, project in (("empty", empty), ("sample", sample)):
+    for name, project in (("empty", empty), ("sample", sample), ("image-tracking", image_sample)):
         # Stock Godot can crash when quitting immediately after discovering a GDExtension.
         run(project, output / f"{name}-import.log", "--headless", "--editor", "--import", "--quit-after", "180")
         run(project, output / f"{name}-gui.log", "--script", str(ROOT / "tests/install/smoke.gd"),

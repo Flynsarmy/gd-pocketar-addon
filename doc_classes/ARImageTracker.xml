@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="ARImageTracker" inherits="XRPositionalTracker" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Live tracked marker registered with XRServer.
+	</brief_description>
+	<description>
+		Trackers are named pocketar/image/&lt;generation&gt;/&lt;id&gt; and exist while a configured [ARImageTarget] is detected. Use [member ARFramePacket.images] for copied values from a particular frame, and [signal ARView.images_changed] for membership changes. A tracker can pause and resume while the marker remains detected, and is removed when the marker is lost or the session changes.
+		Marker-local coordinates place the origin at the image centre: +X points right on the image, +Y points up, and +Z points out of the marker toward the viewer. World units are metres and [member extents] are the full width and height. Put objects above a marker by offsetting them along local +Z; use +Y for "up" printed on the marker.
+		This is not a game-created anchor, although its inherited XR tracker type is [constant XRServer.TRACKER_ANCHOR]. Use [method ARView.add_image_node] to attach stock XRAnchor3D content, or create an XRAnchor3D and set its tracker name.
+	</description>
+	<members>
+		<member name="extents" type="Vector2" setter="" getter="get_extents" default="Vector2(0, 0)">
+			Full estimated marker width and height in metres along local X and Y. ARCore and ARKit can refine this estimate while tracking.
+		</member>
+		<member name="image_id" type="int" setter="" getter="get_image_id" default="0">
+			Opaque identity within [member session_generation], derived from the configured target index.
+		</member>
+		<member name="session_generation" type="int" setter="" getter="get_session_generation" default="0">
+			Session identity that owns this marker. A reset or target change removes old trackers.
+		</member>
+		<member name="target_name" type="String" setter="" getter="get_target_name" default="&quot;&quot;">
+			[member ARImageTarget.target_name] of the matched marker.
+		</member>
+		<member name="tracking_method" type="int" setter="" getter="get_tracking_method" default="0">
+			Current [enum TrackingMethod]. ARCore can report [constant LAST_KNOWN_POSE] while the marker is briefly obscured; ARKit reports only not-tracking or full tracking.
+		</member>
+		<member name="tracking_state" type="int" setter="" getter="get_tracking_state" default="1">
+			Current [enum TrackingState]. Only [constant TRACKING] has a usable inherited default pose.
+		</member>
+		<member name="transform" type="Transform3D" setter="" getter="get_transform" default="Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)">
+			World-from-marker transform in metres. Its basis follows the marker-local axes described in the class description.
+		</member>
+	</members>
+	<signals>
+		<signal name="tracking_state_changed">
+			<param index="0" name="state" type="int" />
+			<description>
+				Deferred notification coalesced to the latest state. Inherited pose signals and XRAnchor3D.tracking_changed remain synchronous.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="TRACKING" value="0" enum="TrackingState">
+			The marker has a usable pose.
+		</constant>
+		<constant name="PAUSED" value="1" enum="TrackingState">
+			The marker is known but its pose is not currently usable.
+		</constant>
+		<constant name="STOPPED" value="2" enum="TrackingState">
+			The marker tracker is stopped and unregistered. Retained references keep their last values.
+		</constant>
+		<constant name="NOT_TRACKING" value="0" enum="TrackingMethod">
+			No tracking estimate is available.
+		</constant>
+		<constant name="FULL_TRACKING" value="1" enum="TrackingMethod">
+			The pose is estimated from the marker's visible features.
+		</constant>
+		<constant name="LAST_KNOWN_POSE" value="2" enum="TrackingMethod">
+			ARCore is using the last known pose while the marker is briefly obscured.
+		</constant>
+	</constants>
+</class>

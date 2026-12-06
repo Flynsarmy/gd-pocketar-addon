@@ -10,6 +10,8 @@
 #include "gpu_camera_validation.h"
 #include "core/ar_frame_packet.h"
 #include "core/ar_anchor_registry.h"
+#include "core/ar_image_registry.h"
+#include "core/ar_image_target.h"
 #include "core/ar_plane_tracker.h"
 #include "core/pocketar.h"
 #include "core/timing_samples.h"
@@ -48,6 +50,9 @@ private:
 		ArAnchor *anchor = nullptr;
 		ArTrackingState tracking = AR_TRACKING_STATE_TRACKING;
 	};
+	struct ImageEntry {
+		int64_t id = 0;
+	};
 	ARCoreApi &api = arcore_api();
 	ARCoreExtras extras;
 	String playback_dataset;
@@ -59,7 +64,13 @@ private:
 	ArCameraIntrinsics *camera_intrinsics = nullptr;
 	ArTrackableList *trackable_list = nullptr;
 	std::map<ArPlane *, PlaneEntry> planes;
+	std::map<ArAugmentedImage *, ImageEntry> augmented_images;
+	std::map<int32_t, size_t> image_database_targets;
 	ARAnchorRegistry anchors;
+	ARImageRegistry images;
+	std::vector<ARImageTargetData> image_targets;
+	Array image_target_errors;
+	Array image_database_errors;
 	std::map<int64_t, AnchorEntry> native_anchors;
 	std::vector<std::pair<int64_t, ArTrackingState>> anchor_transitions;
 	bool releasing_session = false;
@@ -141,6 +152,7 @@ private:
 	void pause_session();
 	void release_session();
 	void clear_planes();
+	void clear_images();
 	void release_anchor(int64_t p_id);
 	void refresh_anchor_states();
 	void copy_anchors(ARFramePacket &r_packet);
@@ -148,6 +160,9 @@ private:
 	void refresh_planes();
 	bool copy_planes(ARFramePacket &r_packet);
 	int64_t ensure_plane(ArPlane *p_plane);
+	void build_image_database();
+	void refresh_images();
+	void copy_images(ARFramePacket &r_packet);
 	Transform3D read_pose() const;
 	void build_packet(int64_t p_timestamp);
 	TextureSlot *find_texture_slot();
@@ -171,6 +186,9 @@ public:
 	Ref<ARAnchorTracker> create_anchor_from_hit(const Ref<ARRaycastHit> &p_hit);
 	void remove_anchor(const Ref<ARAnchorTracker> &p_anchor);
 	bool owns_anchor(const Ref<ARAnchorTracker> &p_anchor) const { return anchors.owns(p_anchor); }
+	void set_image_targets(const Array &p_targets);
+	bool owns_image(const Ref<ARImageTracker> &p_image) const { return images.owns(p_image); }
+	Array get_image_trackers() const;
 #ifdef DEBUG_ENABLED
 	int64_t set_debug_plane(const Transform3D &p_transform, const Vector2 &p_extents);
 	void clear_debug_plane();

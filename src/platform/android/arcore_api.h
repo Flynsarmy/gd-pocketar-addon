@@ -11,6 +11,10 @@
 	F(ArSession_getSupportedCameraConfigsWithFilter) F(ArSession_setCameraConfig) F(ArSession_getCameraConfig) \
 	F(ArConfig_create) F(ArConfig_destroy) F(ArConfig_setTextureUpdateMode) F(ArConfig_setUpdateMode) \
 	F(ArConfig_setPlaneFindingMode) F(ArConfig_getPlaneFindingMode) F(ArConfig_setLightEstimationMode) F(ArConfig_setFocusMode) \
+	F(ArConfig_setAugmentedImageDatabase) \
+	F(ArAugmentedImageDatabase_create) F(ArAugmentedImageDatabase_destroy) F(ArAugmentedImageDatabase_addImageWithPhysicalSize) \
+	F(ArAugmentedImage_getCenterPose) F(ArAugmentedImage_getExtentX) F(ArAugmentedImage_getExtentZ) \
+	F(ArAugmentedImage_getIndex) F(ArAugmentedImage_getTrackingMethod) \
 	F(ArCameraConfigFilter_create) F(ArCameraConfigFilter_destroy) F(ArCameraConfigFilter_setFacingDirection) \
 	F(ArCameraConfigFilter_setTargetFps) F(ArCameraConfigFilter_setDepthSensorUsage) F(ArCameraConfigFilter_setStereoCameraUsage) \
 	F(ArCameraConfigList_create) F(ArCameraConfigList_destroy) F(ArCameraConfigList_getSize) F(ArCameraConfigList_getItem) \

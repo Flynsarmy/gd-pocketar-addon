@@ -12,6 +12,7 @@ namespace godot {
 
 SimulatedARInterface::SimulatedARInterface() {
 	anchors.configure(this, [this](int64_t p_id) { simulated_anchors.erase(p_id); });
+	images.configure(this);
 }
 
 bool SimulatedARInterface::anchor_plane_tracking(int64_t p_id) const {
@@ -49,6 +50,22 @@ Ref<ARAnchorTracker> SimulatedARInterface::create_anchor_from_hit(const Ref<ARRa
 void SimulatedARInterface::remove_anchor(const Ref<ARAnchorTracker> &p_anchor) {
 	ERR_FAIL_COND(OS::get_singleton()->get_thread_caller_id() != OS::get_singleton()->get_main_thread_id());
 	anchors.remove(p_anchor);
+}
+
+void SimulatedARInterface::set_image_targets(const Array &p_targets) {
+	ERR_FAIL_COND(OS::get_singleton()->get_thread_caller_id() != OS::get_singleton()->get_main_thread_id());
+	std::vector<ARImageTargetData> targets;
+	Array errors;
+	read_image_targets(p_targets, targets, errors);
+	image_targets = std::move(targets);
+	image_target_errors = errors;
+	images.clear();
+}
+
+Array SimulatedARInterface::get_image_trackers() const {
+	Array result;
+	for (const auto &entry : images.get_trackers()) result.push_back(entry.second);
+	return result;
 }
 
 void SimulatedARInterface::sample_anchors(const Ref<ARFramePacket> &p_packet) {
@@ -126,8 +143,12 @@ void SimulatedARInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("create_anchor_from_hit", "hit"), &SimulatedARInterface::create_anchor_from_hit);
 	ClassDB::bind_method(D_METHOD("remove_anchor", "anchor"), &SimulatedARInterface::remove_anchor);
 	ClassDB::bind_method(D_METHOD("owns_anchor", "anchor"), &SimulatedARInterface::owns_anchor);
+	ClassDB::bind_method(D_METHOD("set_image_targets", "targets"), &SimulatedARInterface::set_image_targets);
+	ClassDB::bind_method(D_METHOD("owns_image", "image"), &SimulatedARInterface::owns_image);
+	ClassDB::bind_method(D_METHOD("get_image_trackers"), &SimulatedARInterface::get_image_trackers);
 	ClassDB::bind_method(D_METHOD("mark_applied", "packet"), &SimulatedARInterface::mark_applied);
 	ADD_SIGNAL(MethodInfo("anchors_changed"));
+	ADD_SIGNAL(MethodInfo("images_changed"));
 #ifdef DEBUG_ENABLED
 	ClassDB::bind_method(D_METHOD("set_debug_plane", "transform", "extents"), &SimulatedARInterface::set_debug_plane);
 	ClassDB::bind_method(D_METHOD("clear_debug_plane"), &SimulatedARInterface::clear_debug_plane);
@@ -187,6 +208,7 @@ bool SimulatedARInterface::start(const String &p_description) {
 void SimulatedARInterface::stop() {
 	initialized = false;
 	anchors.clear();
+	images.clear();
 	map_transform = Transform3D();
 #ifdef DEBUG_ENABLED
 	reset_debug_plane();

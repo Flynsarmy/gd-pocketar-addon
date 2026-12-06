@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/xr_server.hpp>
 #import <ARKit/ARKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #include <sys/utsname.h>
@@ -62,6 +63,8 @@ struct ARKitInterface::Impl {
 	UIInterfaceOrientation orientation = UIInterfaceOrientationUnknown;
 	ARKitOrientationTransition orientation_transition;
 	pocketar::ARKitAnchors<ARAnchor *, Transform3D> anchors;
+	NSArray<ARReferenceImage *> *reference_images = nil;
+	bool reference_dirty = true;
 };
 
 static uint64_t tick_usec() { return Time::get_singleton()->get_ticks_usec(); }
@@ -118,6 +121,7 @@ ARKitInterface::ARKitInterface() : impl(new Impl) {
 	anchors.configure(this, [this](int64_t p_id) {
 		if (ARAnchor *anchor = impl->anchors.remove(p_id)) [impl->session removeAnchor:anchor];
 	});
+	images.configure(this);
 }
 ARKitInterface::~ARKitInterface() { if (initialized) _uninitialize(); }
 
@@ -149,6 +153,9 @@ void ARKitInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("create_anchor_from_hit", "hit"), &ARKitInterface::create_anchor_from_hit);
 	ClassDB::bind_method(D_METHOD("remove_anchor", "anchor"), &ARKitInterface::remove_anchor);
 	ClassDB::bind_method(D_METHOD("owns_anchor", "anchor"), &ARKitInterface::owns_anchor);
+	ClassDB::bind_method(D_METHOD("set_image_targets", "targets"), &ARKitInterface::set_image_targets);
+	ClassDB::bind_method(D_METHOD("owns_image", "image"), &ARKitInterface::owns_image);
+	ClassDB::bind_method(D_METHOD("get_image_trackers"), &ARKitInterface::get_image_trackers);
 	ClassDB::bind_method(D_METHOD("set_plane_finding_mode", "mode"), &ARKitInterface::set_plane_finding_mode);
 	ClassDB::bind_method(D_METHOD("get_plane_finding_mode"), &ARKitInterface::get_plane_finding_mode);
 	ClassDB::bind_method(D_METHOD("set_suspended", "suspended"), &ARKitInterface::set_suspended);
@@ -168,6 +175,7 @@ void ARKitInterface::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("session_generation_changed", PropertyInfo(Variant::INT, "generation")));
 	ADD_SIGNAL(MethodInfo("planes_changed"));
 	ADD_SIGNAL(MethodInfo("anchors_changed"));
+	ADD_SIGNAL(MethodInfo("images_changed"));
 }
 
 bool ARKitInterface::on_owner_thread() const { return [NSThread isMainThread] && RenderingServer::get_singleton()->is_on_render_thread(); }
@@ -188,6 +196,7 @@ void ARKitInterface::set_state(PocketAR::SessionState p_state) {
 	if (generation != state_generation || state != p_state) return;
 	if (changed && state != PocketAR::TRACKING) {
 		anchors.pause();
+		images.pause();
 	}
 }
 void ARKitInterface::set_reason(PocketAR::TrackingReason p_reason) {
@@ -270,6 +279,7 @@ void ARKitInterface::_uninitialize() {
 	[impl->session pause];
 	impl->running = false;
 	anchors.clear();
+	clear_images();
 	impl->session = nil;
 	impl->config = nil;
 	impl->delegate = nil;
@@ -322,6 +332,9 @@ void ARKitInterface::run_session() {
 	}
 	choose_camera_format();
 	impl->config.planeDetection = ARPlaneDetection(plane_finding_mode);
+	if (impl->reference_dirty) build_reference_images();
+	impl->config.detectionImages = [NSSet setWithArray:impl->reference_images ? impl->reference_images : @[]];
+	impl->config.maximumNumberOfTrackedImages = MAX(1, NSInteger(impl->reference_images.count));
 	Dictionary config;
 	config["width"] = int(impl->config.videoFormat.imageResolution.width);
 	config["height"] = int(impl->config.videoFormat.imageResolution.height);
@@ -440,7 +453,10 @@ void ARKitInterface::session_failed(int p_code, const String &p_message) {
 	diagnostics["last_error"] = p_message;
 	diagnostics["arkit_error_code"] = p_code;
 	clear_packets();
-	if (p_code != 103) anchors.clear(false);
+	if (p_code != 103) {
+		anchors.clear(false);
+		clear_images();
+	}
 	if (!initialized || generation != failed_generation) return;
 	head->invalidate_pose("default");
 	if (!initialized || generation != failed_generation) return;
@@ -467,6 +483,101 @@ void ARKitInterface::clear_planes() {
 	if (changed) call_deferred("emit_signal", "planes_changed");
 }
 
+void ARKitInterface::set_image_targets(const Array &p_targets) {
+	ERR_FAIL_COND(initialized && !on_owner_thread());
+	std::vector<ARImageTargetData> targets;
+	Array errors;
+	read_image_targets(p_targets, targets, errors);
+	image_targets = std::move(targets);
+	image_target_errors = errors;
+	impl->reference_dirty = true;
+	clear_images();
+	if (initialized && impl->running) run_session();
+}
+
+Array ARKitInterface::get_image_trackers() const {
+	Array result;
+	for (const auto &entry : images.get_trackers()) result.push_back(entry.second);
+	return result;
+}
+
+void ARKitInterface::build_reference_images() {
+	image_database_errors.clear();
+	NSMutableArray<ARReferenceImage *> *references = [NSMutableArray arrayWithCapacity:image_targets.size()];
+	for (size_t i = 0; i < image_targets.size(); ++i) {
+		const ARImageTargetData &target = image_targets[i];
+		Ref<Image> rgba = target.image;
+		if (rgba->get_format() != Image::FORMAT_RGBA8) {
+			rgba = rgba->duplicate();
+			rgba->convert(Image::FORMAT_RGBA8);
+		}
+		const int width = rgba->get_width(), height = rgba->get_height();
+		const PackedByteArray pixels = rgba->get_data();
+		CFDataRef data = CFDataCreate(kCFAllocatorDefault, pixels.ptr(), CFIndex(pixels.size()));
+		CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : nullptr;
+		CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+		CGImageRef cg_image = provider ? CGImageCreate(width, height, 8, 32, width * 4, color_space, kCGImageAlphaLast, provider, nullptr, false, kCGRenderingIntentDefault) : nullptr;
+		ARReferenceImage *reference = cg_image ? [[ARReferenceImage alloc] initWithCGImage:cg_image orientation:kCGImagePropertyOrientationUp physicalWidth:target.physical_width] : nil;
+		if (cg_image) CGImageRelease(cg_image);
+		if (color_space) CGColorSpaceRelease(color_space);
+		if (provider) CGDataProviderRelease(provider);
+		if (data) CFRelease(data);
+		if (!reference) {
+			const String message = "Image target '" + target.target_name + "' could not be converted for ARKit.";
+			image_database_errors.push_back(message);
+			WARN_PRINT(message);
+			continue;
+		}
+		reference.name = [NSString stringWithUTF8String:target.target_name.utf8().get_data()];
+		[references addObject:reference];
+	}
+	impl->reference_images = [references copy];
+	impl->reference_dirty = false;
+	diagnostics["image_target_count"] = int64_t(references.count);
+	diagnostics["image_database_errors"] = image_database_errors;
+}
+
+void ARKitInterface::clear_images() {
+	images.clear();
+	impl->reference_images = nil;
+	impl->reference_dirty = true;
+}
+
+void ARKitInterface::copy_images(void *p_frame, bool p_tracking, ARFramePacket &r_packet) {
+	r_packet.images.clear();
+	ARFrame *frame = (__bridge ARFrame *)p_frame;
+	if (!frame) return;
+	std::set<int64_t> seen;
+	for (ARAnchor *anchor in frame.anchors) {
+		if (![anchor isKindOfClass:[ARImageAnchor class]]) continue;
+		ARImageAnchor *image_anchor = (ARImageAnchor *)anchor;
+		if (!image_anchor.referenceImage.name) continue;
+		const String target_name(image_anchor.referenceImage.name.UTF8String);
+		int64_t image_id = 0;
+		for (size_t i = 0; i < image_targets.size(); ++i) {
+			if (image_targets[i].target_name == target_name) { image_id = int64_t(i) + 1; break; }
+		}
+		if (!image_id) continue;
+		const CGSize physical = image_anchor.referenceImage.physicalSize;
+		ARImageSnapshot snapshot;
+		snapshot.image_id = image_id;
+		snapshot.target_name = target_name;
+		snapshot.session_generation = generation;
+		snapshot.transform = from_simd(image_anchor.transform);
+		snapshot.extents = Vector2(physical.width, physical.height);
+		const bool tracking = p_tracking && image_anchor.isTracked;
+		snapshot.tracking_state = tracking ? ARImageTracker::TRACKING : ARImageTracker::PAUSED;
+		snapshot.tracking_method = tracking ? ARImageTracker::FULL_TRACKING : ARImageTracker::NOT_TRACKING;
+		images.ensure(snapshot.image_id, snapshot.target_name, generation);
+		images.update(snapshot);
+		r_packet.images.push_back(snapshot);
+		seen.insert(image_id);
+	}
+	std::vector<int64_t> stale;
+	for (const auto &entry : images.get_trackers()) if (seen.count(entry.first) == 0) stale.push_back(entry.first);
+	for (int64_t image_id : stale) images.remove(image_id);
+}
+
 void ARKitInterface::reset() {
 	ERR_FAIL_COND(!initialized || !on_owner_thread());
 	[impl->session pause];
@@ -478,6 +589,8 @@ void ARKitInterface::reset() {
 	anchors.clear();
 	if (!initialized || generation != reset_generation) return;
 	clear_planes();
+	if (!initialized || generation != reset_generation) return;
+	clear_images();
 	if (!initialized || generation != reset_generation) return;
 	head->invalidate_pose("default");
 	if (!initialized || generation != reset_generation) return;
@@ -803,6 +916,7 @@ void ARKitInterface::_process() {
 			reason == PocketAR::NONE ? XR_UNKNOWN_TRACKING : XR_NOT_TRACKING;
 		native_anchor_count = int64_t(frame.anchors.count);
 		copy_anchors((__bridge void *)frame, camera_tracking && (new_frame || repeated), *packet.ptr());
+		copy_images((__bridge void *)frame, camera_tracking, *packet.ptr());
 		camera = nil;
 		frame = nil;
 		const uint64_t frame_epoch = anchors.get_epoch();
@@ -823,6 +937,7 @@ void ARKitInterface::_process() {
 		impl->orientation = orientation;
 		geometry_dirty = false;
 		packet->reuse_plane_values(current_packet);
+		packet->reuse_image_values(current_packet);
 		current_packet = packet;
 		textures->set_active_packets(current_packet, presented_packet, applied_packet);
 		if (diagnostics_enabled) {
@@ -947,6 +1062,9 @@ Dictionary ARKitInterface::get_diagnostics() const {
 	result["state_history"] = state_history.duplicate();
 	result["plane_count"] = int64_t(planes.size());
 	result["native_anchor_count"] = native_anchor_count;
+	result["image_count"] = int64_t(images.get_trackers().size());
+	result["image_target_errors"] = image_target_errors.duplicate();
+	result["image_database_errors"] = image_database_errors.duplicate();
 	result["session_generation"] = generation;
 	result["state"] = int(state);
 	result["reason"] = int(reason);

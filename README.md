@@ -9,6 +9,7 @@ PocketAR is a handheld AR GDExtension for Godot.
 - One API for ARKit on iOS and ARCore on Android, plus a simulated camera and recorded replay for building AR scenes on a Mac without a phone.
 - Built on Godot's XR interface and the Mobile renderer (Metal and Vulkan), on stock Godot 4.7.2 and newer.
 - iOS camera frames reach the GPU without a CPU copy.
+- Detect printed reference images and attach content to tracked markers on Android and iOS.
 - Tapping to place returns typed hits on detected planes, and planes keep their identity while they're tracked.
 - Pause, resume, menus and permission prompts are handled, and ARCore and camera access are requested only when your game starts AR.
 - Ships as a ready-to-use addon ZIP with editor documentation, tested in CI, with harnesses for real phones.
@@ -59,13 +60,15 @@ unzip into your project, and enable **PocketAR** in Project Settings → Plugins
 files, editor help, license notices and the API contract in `docs/`.
 `release.json` records source and dependency provenance.
 
-For the complete sample, unzip `pocketar-tap-to-place-<version>.zip`, import
-`tap_to_place/project.godot` and press Run. `SHA256SUMS` covers both ZIPs.
+For the plane-placement sample, unzip `pocketar-tap-to-place-<version>.zip` and
+import `tap_to_place/project.godot`. For printed-marker tracking, unzip
+`pocketar-image-tracking-<version>.zip` and import
+`image_tracking/project.godot`. `SHA256SUMS` covers all ZIPs.
 
 A git clone or GitHub's **Download ZIP** contains no compiled libraries: build
 with `tools/build.sh` before opening a project, or use the release ZIPs to run
-without building. The `harness/` project runs tests; `samples/tap_to_place/` is
-the example game.
+without building. The `harness/` project runs tests; `samples/tap_to_place/` and
+`samples/image_tracking/` are the example games.
 
 ### Build from source
 
@@ -183,6 +186,47 @@ Anchors do not persist across reset or session recreation and do not guarantee
 zero drift. See the [anchor contract](docs/api.md#anchors) for platform differences,
 freshness, lifecycle and ownership.
 
+## Image tracking
+
+Print or display a marker and configure its reference image and physical width.
+ARCore on Android and ARKit on iOS then report the marker's pose, so virtual
+content can sit on or float above it:
+
+```gdscript
+var poster := ARImageTarget.new()
+poster.target_name = "poster"
+poster.texture = preload("res://markers/poster.png")
+poster.physical_width = 0.15  # measure the printed width in metres
+ar.image_targets = [poster]
+ar.images_changed.connect(_images_changed)
+
+var image_nodes: Dictionary = {}
+
+func _images_changed() -> void:
+	for image: ARImageTracker in ar.get_image_trackers():
+		if image.target_name != "poster" or image_nodes.has(image.get_tracker_name()):
+			continue
+		var anchor_node := ar.add_image_node(image)
+		image_nodes[image.get_tracker_name()] = anchor_node
+		var content := Node3D.new()
+		# Add your 3D model under content.
+		anchor_node.add_child(content)
+		# Marker-local +X is right, +Y is up, +Z points out of the marker.
+		content.position = Vector3(0, 0, 0.12)
+```
+
+`physical_width` is the real printed width, not the texture's pixel width.
+Use a high-contrast image with distinct features and little empty space; 8-20 cm
+prints track well at handheld distances. [This sample marker](docs/markers/pocketar-marker.png)
+is ready to print at 150 mm wide with `physical_width = 0.15`. Set
+`image_targets` before adding the view to the tree. Changing them on a running native session restarts it and stops
+old trackers. Marker trackers pause when the image is briefly hidden and are
+removed when it is lost, so free nodes on `images_changed`; the helper hides content
+while the marker is not tracked. Check `tracking_state` before accepting input or physics.
+See the [image tracking contract](docs/api.md#image-tracking) for coordinates,
+lifetime and backend differences. The [image tracking sample](samples/image_tracking/README.md)
+includes printable markers and a desktop preview.
+
 ## Session cost controls
 
 Plane discovery defaults to disabled. Use `ar.suspended` for menus; hiding or
@@ -198,6 +242,9 @@ your game's identifiers and signing credentials.
 
 - Install the Android build template from Godot's Project menu. PocketAR forces
   Gradle export and supplies its AAR and `com.google.ar:core:1.56.0`.
+- Build both AAR variants with `tools/build.sh android debug` and
+  `tools/build.sh android release` before the first export; the plugin needs
+  `addons/pocketar/bin/android/pocketar-debug.aar` and the release AAR.
 - Set `gradle_build/min_sdk="29"`, `gradle_build/target_sdk="36"` and enable only
   `architectures/arm64-v8a`. Configure the Android SDK and Java 17 in the editor.
 - Enable `permissions/camera`; the AAR declares CAMERA. Creating an ARCore ARView

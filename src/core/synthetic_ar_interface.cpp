@@ -27,6 +27,7 @@ bool SyntheticARInterface::_initialize() {
 #endif
 	generation = next_ar_id();
 	anchors.clear();
+	images.clear();
 	sequence = 0;
 	if (!is_paused()) make_packet(Time::get_singleton()->get_ticks_usec());
 	call_deferred("emit_signal", "session_generation_changed", generation);
@@ -41,6 +42,7 @@ void SyntheticARInterface::reset() {
 #endif
 	generation = next_ar_id();
 	anchors.clear();
+	images.clear();
 	sequence = 0;
 	current_packet.unref();
 	presented_packet.unref();
@@ -80,6 +82,7 @@ void SyntheticARInterface::set_frame_id_pose(bool p_enabled) {
 void SyntheticARInterface::activity_changed() {
 	if (is_paused()) {
 		anchors.pause();
+		images.pause();
 #ifdef DEBUG_ENABLED
 		debug_plane.pause();
 #endif
@@ -116,12 +119,46 @@ void SyntheticARInterface::make_packet(uint64_t p_tick) {
 	}
 	packet->tracking_valid = true;
 	sample_anchors(packet);
+	sample_images(packet);
 #ifdef DEBUG_ENABLED
 	publish_debug_plane(packet, true);
 #endif
 	packet->reuse_plane_values(current_packet);
+	packet->reuse_image_values(current_packet);
 	current_packet = packet;
 	head->set_pose("default", packet->camera_transform, Vector3(), Vector3(), XRPose::XR_TRACKING_CONFIDENCE_HIGH);
+}
+
+void SyntheticARInterface::sample_images(const Ref<ARFramePacket> &p_packet) {
+	p_packet->images.clear();
+	const size_t count = image_targets.size();
+	if (!count) {
+		if (!images.empty()) images.clear();
+		return;
+	}
+	float total_width = 0;
+	for (const ARImageTargetData &target : image_targets) total_width += target.physical_width;
+	const float gap = 0.15f;
+	const float total = total_width + gap * float(count - 1);
+	float cursor = -total * 0.5f;
+	for (size_t i = 0; i < count; ++i) {
+		const ARImageTargetData &target = image_targets[i];
+		const float width = target.physical_width;
+		const float height = width * float(target.image->get_height()) / float(target.image->get_width());
+		const Vector3 offset(cursor + width * 0.5f, 0, -0.8f);
+		cursor += width + gap;
+		ARImageSnapshot snapshot;
+		snapshot.image_id = int64_t(i) + 1;
+		snapshot.target_name = target.target_name;
+		snapshot.session_generation = generation;
+		snapshot.transform = p_packet->camera_transform * Transform3D(Basis(), offset);
+		snapshot.extents = Vector2(width, height);
+		snapshot.tracking_state = ARImageTracker::TRACKING;
+		snapshot.tracking_method = ARImageTracker::FULL_TRACKING;
+		images.ensure(snapshot.image_id, snapshot.target_name, generation);
+		images.update(snapshot);
+		p_packet->images.push_back(snapshot);
+	}
 }
 
 }

@@ -96,6 +96,7 @@ void ScriptedARInterface::set_state(PocketAR::SessionState p_state) {
 	state = p_state;
 	if (state == PocketAR::FAILED || state == PocketAR::UNSUPPORTED) anchors.clear(false);
 	else if (state != PocketAR::TRACKING) anchors.pause();
+	if (state != PocketAR::TRACKING) images.pause();
 	call_deferred("emit_signal", "session_state_changed", int(state));
 }
 
@@ -123,6 +124,7 @@ void ScriptedARInterface::reset() {
 	replay_failed = false;
 	generation = next_ar_id();
 	anchors.clear();
+	images.clear();
 	map_transform = Transform3D();
 	current_packet.unref();
 	presented_packet.unref();

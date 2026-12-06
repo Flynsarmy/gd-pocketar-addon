@@ -29,10 +29,16 @@ func _run() -> void:
 		push_error("Installed ARView did not present a tracked frame")
 		quit(1)
 		return
-	if scene != ar:
+	if scene != ar and scene.has_method("_place"):
 		scene.call("_place", point, ar.screen_to_ray(point))
 		if (scene.get("placements") as Node3D).get_child_count() != 1:
 			push_error("Installed sample could not place on its desktop plane")
+			quit(1)
+			return
+	if scene != ar and scene.has_method("_marker_by_name"):
+		var nodes: Dictionary = scene.get("marker_nodes")
+		if ar.get_image_trackers().size() != 2 or nodes.size() != 2:
+			push_error("Installed image sample did not place content on its synthetic markers")
 			quit(1)
 			return
 	await RenderingServer.frame_post_draw

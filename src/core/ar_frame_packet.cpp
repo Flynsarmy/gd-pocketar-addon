@@ -40,6 +40,8 @@ void ARFramePacket::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "intrinsics"), "", "get_intrinsics");
 	ClassDB::bind_method(D_METHOD("get_planes"), &ARFramePacket::get_planes);
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "planes"), "", "get_planes");
+	ClassDB::bind_method(D_METHOD("get_images"), &ARFramePacket::get_images);
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "images"), "", "get_images");
 }
 
 Dictionary ARFramePacket::get_intrinsics() const {
@@ -57,6 +59,34 @@ void ARFramePacket::reuse_plane_values(const Ref<ARFramePacket> &p_previous) {
 		if (!p_previous->plane_values) p_previous->plane_values = std::make_shared<TypedArray<Dictionary>>();
 		plane_values = p_previous->plane_values;
 	}
+}
+
+void ARFramePacket::reuse_image_values(const Ref<ARFramePacket> &p_previous) {
+	if (!images.empty() && p_previous.is_valid() && images == p_previous->images) {
+		if (!p_previous->image_values) p_previous->image_values = std::make_shared<TypedArray<Dictionary>>();
+		image_values = p_previous->image_values;
+	}
+}
+
+TypedArray<Dictionary> ARFramePacket::get_images() const {
+	if (images.empty()) return TypedArray<Dictionary>();
+	if (!image_values) image_values = std::make_shared<TypedArray<Dictionary>>();
+	if (image_values->is_empty()) {
+		for (const ARImageSnapshot &image : images) {
+			Dictionary value;
+			value["image_id"] = image.image_id;
+			value["target_name"] = image.target_name;
+			value["session_generation"] = image.session_generation;
+			value["transform"] = image.transform;
+			value["extents"] = image.extents;
+			value["tracking_state"] = image.tracking_state;
+			value["tracking_method"] = image.tracking_method;
+			image_values->push_back(value);
+		}
+	}
+	TypedArray<Dictionary> result;
+	for (size_t i = 0; i < images.size(); ++i) result.push_back(Dictionary((*image_values)[i]).duplicate());
+	return result;
 }
 
 TypedArray<Dictionary> ARFramePacket::get_planes() const {

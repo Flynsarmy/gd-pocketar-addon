@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="ARFramePacket" inherits="RefCounted" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Copied camera calibration, pose and plane values for one AR frame.
+		Copied camera calibration, pose, plane and tracked-marker values for one AR frame.
 	</brief_description>
 	<description>
 		Obtain packets from ARView.packet_applied or the advanced backend interface. Constructing an empty packet does not capture a frame. Values are read-only copies; world units are metres and camera axes are +X right, +Y up, -Z forward.
@@ -20,6 +20,9 @@
 		</member>
 		<member name="frame_id" type="int" setter="" getter="get_frame_id" default="0">
 			Frame identifier within the session generation. Combine with [member session_generation]; do not assume IDs are consecutive.
+		</member>
+		<member name="images" type="Dictionary[]" setter="" getter="get_images" default="[]">
+			Copied detected-marker dictionaries: image_id, target_name, session_generation, transform, extents, tracking_state and tracking_method. Geometry and enums follow [ARImageTracker], including marker-local +Y up and +Z out of the marker. Editing this array does not modify the packet or trackers.
 		</member>
 		<member name="image_size" type="Vector2i" setter="" getter="get_image_size" default="Vector2i(0, 0)">
 			Camera texture image size in pixels. On ARCore GPU this is the GPU texture size and can differ from intrinsics.image_size.

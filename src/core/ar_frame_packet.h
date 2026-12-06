@@ -3,6 +3,7 @@
 #include "projection.h"
 #include "ar_plane_snapshot.h"
 #include "ar_anchor_tracker.h"
+#include "ar_image_tracker.h"
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -47,9 +48,12 @@ class ARFramePacket : public RefCounted {
 	int quarter_turns = 0;
 	std::vector<ARPlaneSnapshot> planes;
 	std::vector<ARAnchorSnapshot> anchors;
+	std::vector<ARImageSnapshot> images;
 	uint64_t anchor_epoch = 0;
 	mutable std::shared_ptr<TypedArray<Dictionary>> plane_values;
+	mutable std::shared_ptr<TypedArray<Dictionary>> image_values;
 	void reuse_plane_values(const Ref<ARFramePacket> &p_previous);
+	void reuse_image_values(const Ref<ARFramePacket> &p_previous);
 
 protected:
 	static void _bind_methods();
@@ -73,7 +77,9 @@ public:
 	int get_quarter_turns() const { return quarter_turns; }
 	Dictionary get_intrinsics() const;
 	TypedArray<Dictionary> get_planes() const;
+	TypedArray<Dictionary> get_images() const;
 	const std::vector<ARPlaneSnapshot> &get_plane_snapshots() const { return planes; }
+	const std::vector<ARImageSnapshot> &get_image_snapshots() const { return images; }
 };
 
 }

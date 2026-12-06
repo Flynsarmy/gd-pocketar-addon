@@ -11,12 +11,14 @@ native editor/debug help and the ARView and ARPlaneVisualizer GDScript documenta
 | ARView startup | `backend`: an `ARView.Backend` (`SYNTHETIC`, `ARCORE`, `ARKIT`, `SCRIPTED`). Choose backend and `composition` before adding to the tree. Composition changes after ready are rejected; live backend replacement is unsupported. |
 | ARView configuration | `handle_presses`, `environment`, `plane_finding_mode` (disabled by default), `camera_quality`, `camera_frame_rate`; `orientation_quarter_turns` controls simulation (−1 automatic, 0–3 clockwise). Native orientation comes from the device. |
 | ARView scene | After ready, put objects under `scene_root`, Controls under `hud`, use `world_3d` for physics/shared cameras, and `camera.near`/`far` for clip distances in metres. The backend owns camera pose/projection. |
-| ARView session | Read-only `session_state`, `tracking_reason`, `session_generation`; `reset()` clears planes/presentation, stops anchors and changes generation on an initialized session, preserving game nodes. See [session controls](#session-controls) for `suspended`. |
+| ARView session | Read-only `session_state`, `tracking_reason`, `session_generation`; `reset()` clears planes/presentation, stops anchors and image trackers, and changes generation on an initialized session, preserving game nodes. See [session controls](#session-controls) for `suspended`. |
 | ARView placement | `screen_to_ray(point)`, `raycast(point, alignments)`, `world_to_screen(point)`, `view_point(event_position)` follow [coordinates and placement](#coordinates-and-placement). |
 | ARView anchors | `create_anchor_from_hit(hit)`, `create_anchor(pose)`, `remove_anchor(anchor)` and `add_anchor_node(anchor)` follow [anchors](#anchors). `anchors_changed` reports membership changes. |
-| Packet values | Read-only IDs, timestamps, tracking validity, camera transforms, projection, intrinsics, image/viewport sizes, orientation, display transform and copied plane dictionaries. |
+| ARView image tracking | `image_targets` configures printable markers; `get_image_trackers()`, `find_image_tracker(target_name)` and `add_image_node(image)` follow [image tracking](#image-tracking). `images_changed` reports membership changes. |
+| Packet values | Read-only IDs, timestamps, tracking validity, camera transforms, projection, intrinsics, image/viewport sizes, orientation, display transform and copied plane/image dictionaries. |
 | Plane trackers | Read-only identity, generation, alignment, extents, polygon, subsumption, tracking state and transform. Trackers update in place through XRServer. |
 | Anchor trackers | Read-only `anchor_id`, `session_generation`, `source_plane_id`, `transform` and `tracking_state`. Pose updates follow the applied camera packet. |
+| Image trackers | Read-only `image_id`, `target_name`, `session_generation`, `extents`, `transform`, `tracking_state` and `tracking_method`. Updated from each native frame while detected. |
 | Hits | Read-only `pose`, `distance`, `alignment`, `plane_id`, `frame_id`, `session_generation`; copied results remain readable after later frames. |
 | PocketAR | Session/reason/plane-finding/alignment-mask enums, `get_version()` and `get_backend()`. Explicit-packet math helpers are advanced. |
 | ARPlaneVisualizer | Optional sample/debug visualization with `ar_view` and read-only `plane_count`; catches up when shown after hiding. |
@@ -56,8 +58,8 @@ Plane IDs are opaque within a generation. XRServer names are
 `subsumed_by` naming the replacement, and are excluded from default visualization
 and raycasts. Zero means no subsumption. A tracker is live state;
 each `packet.planes` read returns editable copies that cannot mutate the packet.
-Both plane and game-anchor trackers use `TRACKER_ANCHOR`; filter by
-`ARPlaneTracker` or `ARAnchorTracker` when enumerating XRServer trackers.
+Plane, game-anchor and image trackers all use `TRACKER_ANCHOR`; filter by
+`ARPlaneTracker`, `ARAnchorTracker` or `ARImageTracker` when enumerating XRServer trackers.
 
 ## Anchors
 
@@ -158,6 +160,26 @@ anchors PocketAR makes no anchor queries or allocations.
 
 Saved world maps and cloud, geospatial or shared anchors are outside this API.
 
+## Image tracking
+
+Set `ARView.image_targets` to one `ARImageTarget` per printed marker before adding the view to the tree:
+
+```gdscript
+var marker := ARImageTarget.new()
+marker.target_name = "poster"
+marker.texture = preload("res://markers/poster.png")
+marker.physical_width = 0.15  # the printed width in metres
+ar.image_targets = [marker]
+```
+
+`physical_width` is the distance across the physical print, not the texture's pixel size. Measure the printed marker and use the same aspect ratio as its texture. Plain images with strong, varied features and little empty space track best. ARCore rejects references with insufficient detail using `AR_ERROR_IMAGE_INSUFFICIENT_QUALITY`; PocketAR warns and skips those targets. [This sample marker](https://github.com/doublesymmetry/pocketar/blob/main/docs/markers/pocketar-marker.png) is ready to print at 150 mm wide with `physical_width = 0.15`. Changing targets on a running native session restarts it and stops old trackers; set them before startup when possible.
+
+Give targets distinct names. Synthetic publishes every configured target in front of the simulated camera for desktop preview; scripted fixtures do not currently replay marker detections. Both native backends report detections through `ARImageTracker` and copied `ARFramePacket.images` dictionaries. Marker-local coordinates place the origin at the image centre: +X points right on the image, +Y points up, and +Z points out of the marker toward the viewer. `extents` are the estimated full width and height in metres. To stand an object on a marker lying flat, offset it along local +Z; to place it above the printed content on a wall poster, use local +Y.
+
+Trackers are updated before `packet_applied` and drawing. `images_changed` announces membership changes only; use `ARImageTracker.tracking_state_changed` or the packet for pose availability. A native tracker pauses while its marker cannot be tracked and is removed when the marker is lost. Reset, session recreation, target changes and uninitialize stop old trackers.
+
+`TRACKING=0` means a usable marker pose. ARCore can report `LAST_KNOWN_POSE` for a briefly obscured marker; ARKit reports `FULL_TRACKING` only while it is visible. Do not persist marker identities across a generation change. The [image tracking sample](https://github.com/doublesymmetry/pocketar/tree/main/samples/image_tracking) includes printable markers and a desktop preview. Use `add_image_node(tracker)` for stock `XRAnchor3D` content that follows the tracker; the helper enables `show_when_tracked`. Free content when `images_changed` reports its tracker removed, and gate input and physics on `tracking_state` because hiding nodes does not disable either.
+
 ## Frames, signals and lifetime
 
 The backend publishes a current packet, ARView applies it before drawing, and
@@ -174,7 +196,7 @@ It marks input handled and ignores touch-emulated mouse presses.
 Its ray may be `{}` while tracking is unavailable.
 
 `session_state_changed`, `tracking_reason_changed`,
-`session_generation_changed` and `planes_changed` describe current backend
+`session_generation_changed`, `planes_changed` and `images_changed` describe current backend
 state. Notifications wait until the native operation finishes so handlers can
 reset safely; properties query state immediately. State/reason notifications fire
 on value changes; startup can publish initial state/generation.

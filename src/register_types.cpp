@@ -1,4 +1,6 @@
 #include "core/pocketar.h"
+#include "core/ar_image_target.h"
+#include "core/ar_image_tracker.h"
 #include "core/ar_plane_tracker.h"
 #include "core/ar_anchor_tracker.h"
 #include "core/ar_raycast_hit.h"
@@ -24,6 +26,8 @@ static void initialize_pocketar(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(ARFramePacket);
+	GDREGISTER_CLASS(ARImageTarget);
+	GDREGISTER_CLASS(ARImageTracker);
 	GDREGISTER_CLASS(ARPlaneTracker);
 	GDREGISTER_CLASS(ARAnchorTracker);
 	GDREGISTER_CLASS(ARRaycastHit);

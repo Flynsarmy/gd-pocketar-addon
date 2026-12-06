@@ -16,6 +16,7 @@ namespace godot {
 
 ARCoreInterface::ARCoreInterface() {
 	anchors.configure(this, [this](int64_t p_id) { release_anchor(p_id); });
+	images.configure(this);
 }
 
 #ifdef DEBUG_ENABLED
@@ -40,6 +41,9 @@ void ARCoreInterface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("create_anchor_from_hit", "hit"), &ARCoreInterface::create_anchor_from_hit);
 	ClassDB::bind_method(D_METHOD("remove_anchor", "anchor"), &ARCoreInterface::remove_anchor);
 	ClassDB::bind_method(D_METHOD("owns_anchor", "anchor"), &ARCoreInterface::owns_anchor);
+	ClassDB::bind_method(D_METHOD("set_image_targets", "targets"), &ARCoreInterface::set_image_targets);
+	ClassDB::bind_method(D_METHOD("owns_image", "image"), &ARCoreInterface::owns_image);
+	ClassDB::bind_method(D_METHOD("get_image_trackers"), &ARCoreInterface::get_image_trackers);
 	ClassDB::bind_method(D_METHOD("get_tracking_reason"), &ARCoreInterface::get_tracking_reason);
 	ClassDB::bind_method(D_METHOD("get_session_generation"), &ARCoreInterface::get_session_generation);
 	ClassDB::bind_method(D_METHOD("get_diagnostics"), &ARCoreInterface::get_diagnostics);
@@ -73,6 +77,7 @@ void ARCoreInterface::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("session_generation_changed", PropertyInfo(Variant::INT, "generation")));
 	ADD_SIGNAL(MethodInfo("planes_changed"));
 	ADD_SIGNAL(MethodInfo("anchors_changed"));
+	ADD_SIGNAL(MethodInfo("images_changed"));
 }
 
 bool ARCoreInterface::on_owner_thread() const { return std::this_thread::get_id() == owner_thread; }
@@ -93,7 +98,11 @@ void ARCoreInterface::set_state(PocketAR::SessionState p_state) {
 	if (changed) call_deferred("emit_signal", "session_state_changed", int(state));
 	if (p_state == PocketAR::FAILED || p_state == PocketAR::UNSUPPORTED) {
 		anchors.clear(false);
-	} else if (lost_tracking) anchors.pause();
+		clear_images();
+	} else if (lost_tracking) {
+		anchors.pause();
+		images.pause();
+	}
 }
 void ARCoreInterface::set_reason(PocketAR::TrackingReason p_reason) {
 	if (reason == p_reason) return;
@@ -119,7 +128,7 @@ bool ARCoreInterface::_initialize() {
 	ERR_FAIL_NULL_V_MSG(rd, false, "ARCore CPU upload requires the Mobile/Vulkan renderer.");
 	frame_delay = rd->get_frame_delay();
 	texture_slots.resize(frame_delay + 3);
-	for (const char *key : {"successful_updates", "egl_context_violations", "plane_updates", "plane_geometry_rebuilds", "new_frame_count", "camera_image_count", "image_not_yet_available", "image_timestamp_mismatches", "image_timestamp_far_count", "timestamp_regressions", "projection_form_samples", "display_transform_samples", "packets_published", "packets_presented", "textures_updated", "pause_count", "resume_count", "reset_count", "stale_tracker_count", "image_resource_exhausted", "image_deadline_exceeded"}) diagnostics[key] = int64_t(0);
+	for (const char *key : {"successful_updates", "egl_context_violations", "plane_updates", "plane_geometry_rebuilds", "new_frame_count", "camera_image_count", "image_not_yet_available", "image_timestamp_mismatches", "image_timestamp_far_count", "timestamp_regressions", "projection_form_samples", "display_transform_samples", "packets_published", "packets_presented", "textures_updated", "pause_count", "resume_count", "reset_count", "stale_tracker_count", "image_resource_exhausted", "image_deadline_exceeded", "tracked_image_updates", "tracked_image_stops"}) diagnostics[key] = int64_t(0);
 	for (const char *key : {"image_timestamp_delta_min_ns", "image_timestamp_delta_max_ns", "image_timestamp_delta_mean_ns"}) diagnostics.erase(key);
 	diagnostics["arcore_sdk_version"] = "1.56.0";
 	diagnostics["renderer"] = String(ProjectSettings::get_singleton()->get_setting_with_override("rendering/renderer/rendering_method")) + "/" + rd->get_device_name();
@@ -300,6 +309,7 @@ void ARCoreInterface::create_session() {
 	api.ArConfig_setPlaneFindingMode(session, config, ArPlaneFindingMode(plane_finding_mode));
 	api.ArConfig_setLightEstimationMode(session, config, AR_LIGHT_ESTIMATION_MODE_DISABLED);
 	api.ArConfig_setFocusMode(session, config, AR_FOCUS_MODE_AUTO);
+	build_image_database();
 	start = tick_usec();
 	status = api.ArSession_configure(session, config);
 	timings["configure"] = (tick_usec() - start) / 1000.0;
@@ -388,6 +398,7 @@ void ARCoreInterface::release_session() {
 	pause_session();
 	extras.close();
 	clear_planes();
+	clear_images();
 	if (trackable_list) api.ArTrackableList_destroy(trackable_list);
 	if (camera_intrinsics) api.ArCameraIntrinsics_destroy(camera_intrinsics);
 	if (scratch_pose) api.ArPose_destroy(scratch_pose);
@@ -582,6 +593,9 @@ Dictionary ARCoreInterface::get_diagnostics() const {
 	result["state_history"] = state_history.duplicate();
 	result["update_status_counts"] = update_counts.duplicate();
 	result["plane_count"] = int64_t(planes.size());
+	result["image_count"] = int64_t(augmented_images.size());
+	result["image_target_errors"] = image_target_errors.duplicate();
+	result["image_database_errors"] = image_database_errors.duplicate();
 	result["anchor_count"] = int64_t(native_anchors.size());
 	int stale_trackers = 0;
 	const Dictionary trackers = XRServer::get_singleton()->get_trackers(XRServer::TRACKER_ANCHOR);

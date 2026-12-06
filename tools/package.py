@@ -39,7 +39,7 @@ def archive(source, destination):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build and package the addon and tap-to-place sample.")
+    parser = argparse.ArgumentParser(description="Build and package the addon and sample projects.")
     parser.add_argument("--output", type=Path, default=ROOT / "build/package")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -77,15 +77,21 @@ def main():
             )},
         }
         (addon / "release.json").write_text(json.dumps(provenance, indent=2) + "\n")
-        sample = staging / "sample/tap_to_place"
-        for name in git("ls-files", "samples/tap_to_place").splitlines():
-            path = ROOT / name
-            relative = path.relative_to(ROOT / "samples/tap_to_place")
-            if relative.parts[0] != "addons":
-                copy(path, sample / relative)
-        copy(addon, sample / "addons/pocketar")
-        archives = [output / f"pocketar-{version}.zip", output / f"pocketar-tap-to-place-{version}.zip"]
-        for directory, path in zip((staging / "addon", staging / "sample"), archives):
+        samples = ("tap_to_place", "image_tracking")
+        sample_roots = []
+        for sample_name in samples:
+            sample_root = staging / "packages" / sample_name
+            sample = sample_root / sample_name
+            for name in git("ls-files", f"samples/{sample_name}").splitlines():
+                path = ROOT / name
+                relative = path.relative_to(ROOT / "samples" / sample_name)
+                if relative.parts[0] != "addons":
+                    copy(path, sample / relative)
+            copy(addon, sample / "addons/pocketar")
+            sample_roots.append(sample_root)
+        archives = [output / f"pocketar-{version}.zip"] + [
+            output / f"pocketar-{sample_name.replace('_', '-')}-{version}.zip" for sample_name in samples]
+        for directory, path in zip([staging / "addon"] + sample_roots, archives):
             archive(directory, path)
             print(f"{path}: {path.stat().st_size} bytes", flush=True)
         (output / "SHA256SUMS").write_text("".join(

@@ -6,6 +6,8 @@
 
 #include "core/ar_frame_packet.h"
 #include "core/ar_anchor_registry.h"
+#include "core/ar_image_registry.h"
+#include "core/ar_image_target.h"
 #include "core/ar_plane_tracker.h"
 #include "core/pocketar.h"
 #include "arkit_texture_pool.h"
@@ -13,6 +15,8 @@
 #include <map>
 #include <memory>
 #include <array>
+#include <set>
+#include <vector>
 
 namespace godot {
 
@@ -25,6 +29,10 @@ class ARKitInterface : public XRInterfaceExtension {
 	Ref<XRPositionalTracker> head;
 	Ref<ARFramePacket> current_packet, presented_packet, applied_packet;
 	ARAnchorRegistry anchors;
+	ARImageRegistry images;
+	std::vector<ARImageTargetData> image_targets;
+	Array image_target_errors;
+	Array image_database_errors;
 	std::map<std::array<uint8_t, 16>, Ref<ARPlaneTracker>> planes;
 	std::vector<ARPlaneSnapshot> published_planes;
 	std::vector<Vector2> plane_polygon;
@@ -58,6 +66,9 @@ class ARKitInterface : public XRInterfaceExtension {
 	void choose_camera_format();
 	void clear_packets();
 	void clear_planes();
+	void clear_images();
+	void build_reference_images();
+	void copy_images(void *p_frame, bool p_tracking, ARFramePacket &r_packet);
 	bool copy_planes(bool p_tracking, ARFramePacket &r_packet);
 	void copy_anchors(void *p_frame, bool p_tracking, ARFramePacket &r_packet);
 	Ref<ARAnchorTracker> create_native_anchor(const Transform3D &p_pose, int64_t p_source_plane_id);
@@ -85,6 +96,9 @@ public:
 	Ref<ARAnchorTracker> create_anchor_from_hit(const Ref<ARRaycastHit> &p_hit);
 	void remove_anchor(const Ref<ARAnchorTracker> &p_anchor);
 	bool owns_anchor(const Ref<ARAnchorTracker> &p_anchor) const { return anchors.owns(p_anchor); }
+	void set_image_targets(const Array &p_targets);
+	bool owns_image(const Ref<ARImageTracker> &p_image) const { return images.owns(p_image); }
+	Array get_image_trackers() const;
 	void set_plane_finding_mode(PocketAR::PlaneFindingMode p_mode);
 	PocketAR::PlaneFindingMode get_plane_finding_mode() const { return plane_finding_mode; }
 	void set_suspended(bool p_suspended);

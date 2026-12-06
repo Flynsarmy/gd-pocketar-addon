@@ -17,7 +17,7 @@ def main():
         "harness/addons/pocketar/pocketar.gdextension": [(r'(?m)^version = "[^"]+"', f'version = "{version}"')],
         "src/core/pocketar.h": [(r'get_version\(\) const \{ return "[^"]+";', f'get_version() const {{ return "{version}";')],
     }
-    for name in ("harness", "samples/tap_to_place"):
+    for name in ("harness", "samples/tap_to_place", "samples/image_tracking"):
         fields[f"{name}/export_presets.cfg"] = [
             (r'(?m)^application/short_version="[^"]+"', f'application/short_version="{version.split("-")[0]}"'),
             (r'(?m)^version/name="[^"]+"', f'version/name="{version}"'),

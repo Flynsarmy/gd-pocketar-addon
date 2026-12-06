@@ -59,6 +59,7 @@ void ARCoreInterface::_process() {
 	}
 	increment("successful_updates");
 	refresh_planes();
+	refresh_images();
 	extras.on_tick(frame);
 	const int64_t update_generation = generation;
 	refresh_anchor_states();
@@ -250,6 +251,7 @@ void ARCoreInterface::build_packet(int64_t p_timestamp) {
 		}
 	}
 	const bool changed_planes = copy_planes(**packet);
+	copy_images(**packet);
 	std::map<int64_t, ArPlane *> native_planes;
 	for (const auto &plane : planes) native_planes.emplace(plane.second.id, plane.first);
 	extras.on_frame(frame, packet->frame_id, packet, native_planes);
@@ -350,6 +352,7 @@ void ARCoreInterface::build_packet(int64_t p_timestamp) {
 		}
 	}
 	packet->reuse_plane_values(current_packet);
+	packet->reuse_image_values(current_packet);
 	copy_anchors(**packet);
 	current_packet = packet;
 	head->set_pose("default", last_good_pose, Vector3(), Vector3(), packet->tracking_valid ? XRPose::XR_TRACKING_CONFIDENCE_HIGH : XRPose::XR_TRACKING_CONFIDENCE_NONE);

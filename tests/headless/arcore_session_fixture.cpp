@@ -1,5 +1,6 @@
 #include "platform/android/arcore_interface.h"
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/classes/xr_server.hpp>
 #include <godot_cpp/godot.hpp>
@@ -12,12 +13,20 @@ static ARCoreBridgeState bridge;
 static int create_calls = 0;
 static int projection_calls = 0;
 static bool camera_acquired = false;
+struct ArAugmentedImageDatabase_ {
+	int images = 0;
+	bool destroyed = false;
+	int last_width = 0;
+	int last_height = 0;
+	float last_physical_width = 0;
+};
 struct ArConfig_ {
 	ArPlaneFindingMode planes = AR_PLANE_FINDING_MODE_HORIZONTAL;
 	ArTextureUpdateMode texture = AR_TEXTURE_UPDATE_MODE_BIND_TO_TEXTURE_EXTERNAL_OES;
 	ArUpdateMode update = AR_UPDATE_MODE_BLOCKING;
 	ArLightEstimationMode light = AR_LIGHT_ESTIMATION_MODE_AMBIENT_INTENSITY;
 	ArFocusMode focus = AR_FOCUS_MODE_FIXED;
+	ArAugmentedImageDatabase *database = nullptr;
 };
 static ArConfig config, effective_config;
 static ArStatus configure_status = AR_SUCCESS;
@@ -47,6 +56,7 @@ static void mock_session_creation() {
 	api.ArConfig_setPlaneFindingMode = [](const ArSession *, ArConfig *p_config, ArPlaneFindingMode p_mode) { p_config->planes = p_mode; };
 	api.ArConfig_setLightEstimationMode = [](const ArSession *, ArConfig *p_config, ArLightEstimationMode p_mode) { p_config->light = p_mode; };
 	api.ArConfig_setFocusMode = [](const ArSession *, ArConfig *p_config, ArFocusMode p_mode) { p_config->focus = p_mode; };
+	api.ArConfig_setAugmentedImageDatabase = [](const ArSession *, ArConfig *p_config, const ArAugmentedImageDatabase *p_database) { p_config->database = const_cast<ArAugmentedImageDatabase *>(p_database); };
 	api.ArSession_configure = [](ArSession *, const ArConfig *p_config) {
 		++configure_calls;
 		if (configure_status == AR_SUCCESS) effective_config = *p_config;
@@ -84,6 +94,15 @@ struct TestPlane {
 	int references = 0;
 };
 static std::vector<TestPlane *> changed_planes;
+struct ArAugmentedImage_ {
+	ArTrackingState state = AR_TRACKING_STATE_TRACKING;
+	ArAugmentedImageTrackingMethod method = AR_AUGMENTED_IMAGE_TRACKING_METHOD_FULL_TRACKING;
+	int32_t index = 0;
+	float extents[2] = { 0.2f, 0.1f };
+	float pose[7] = { 0, 0, 0, 1, 0, 0, 0 };
+	int references = 0;
+};
+static std::vector<ArAugmentedImage_ *> changed_images;
 static int polygon_reads = 0;
 struct ArPose_ { float raw[7] = { 0, 0, 0, 1, 0, 0, 0 }; };
 struct ArAnchor_ {
@@ -371,6 +390,82 @@ class ARCoreSessionFixture : public RefCounted {
 		camera->frame = nullptr;
 		camera->_uninitialize();
 	}
+	void check_images() {
+		auto &api = arcore_api();
+		static ArAugmentedImageDatabase_ image_database;
+		image_database = ArAugmentedImageDatabase_();
+		api.ArAugmentedImageDatabase_create = [](const ArSession *, ArAugmentedImageDatabase **r_database) { *r_database = &image_database; };
+		api.ArAugmentedImageDatabase_addImageWithPhysicalSize = [](const ArSession *, ArAugmentedImageDatabase *p_database, const char *, const uint8_t *, int32_t p_width, int32_t p_height, int32_t p_stride, float p_physical_width, int32_t *r_index) {
+			++p_database->images;
+			p_database->last_width = p_width; p_database->last_height = p_height; p_database->last_physical_width = p_physical_width;
+			*r_index = p_database->images - 1;
+			return p_stride == p_width ? AR_SUCCESS : AR_ERROR_INVALID_ARGUMENT;
+		};
+		api.ArAugmentedImageDatabase_destroy = [](ArAugmentedImageDatabase *p_database) { p_database->destroyed = true; };
+		api.ArConfig_setAugmentedImageDatabase = [](const ArSession *, ArConfig *p_config, const ArAugmentedImageDatabase *p_database) { p_config->database = const_cast<ArAugmentedImageDatabase *>(p_database); };
+
+		Ref<Image> pixels = Image::create(8, 4, false, Image::FORMAT_RGBA8);
+		pixels->fill(Color(1, 1, 1));
+		Ref<ImageTexture> texture = ImageTexture::create_from_image(pixels);
+		Ref<ARImageTarget> target;
+		target.instantiate();
+		target->set_target_name("marker");
+		target->set_physical_width(0.2f);
+		target->set_texture(texture);
+		Array targets;
+		targets.push_back(target);
+
+		Ref<ARCoreInterface> camera;
+		camera.instantiate();
+		camera->session = reinterpret_cast<ArSession *>(1);
+		config = ArConfig();
+		camera->config = &config;
+		camera->generation = 7;
+		camera->set_image_targets(targets);
+		camera->build_image_database();
+		check(image_database.images == 1 && image_database.last_width == 8 && image_database.last_height == 4 && image_database.last_physical_width == 0.2f, "image targets convert to grayscale database entries with physical size");
+		check(config.database != nullptr && image_database.destroyed, "database is copied into config and released");
+
+		ArAugmentedImage_ image;
+		changed_images = { &image };
+		api.ArFrame_getUpdatedTrackables = no_op;
+		api.ArTrackableList_getSize = [](const ArSession *, const ArTrackableList *, int32_t *r_count) { *r_count = int32_t(changed_images.size()); };
+		api.ArTrackableList_acquireItem = [](const ArSession *, const ArTrackableList *, int32_t p_index, ArTrackable **r_trackable) {
+			++changed_images[p_index]->references;
+			*r_trackable = reinterpret_cast<ArTrackable *>(changed_images[p_index]);
+		};
+		api.ArTrackable_release = [](ArTrackable *p_trackable) { --reinterpret_cast<ArAugmentedImage_ *>(p_trackable)->references; };
+		api.ArTrackable_getTrackingState = [](const ArSession *, const ArTrackable *p_trackable, ArTrackingState *r_state) { *r_state = reinterpret_cast<const ArAugmentedImage_ *>(p_trackable)->state; };
+		api.ArAugmentedImage_getIndex = [](const ArSession *, const ArAugmentedImage *p_image, int32_t *r_index) { *r_index = reinterpret_cast<const ArAugmentedImage_ *>(p_image)->index; };
+		api.ArAugmentedImage_getCenterPose = no_op;
+		api.ArPose_getPoseRaw = [](const ArSession *, const ArPose *, float *r_raw) { std::fill_n(r_raw, 7, 0); r_raw[3] = 1; };
+		api.ArAugmentedImage_getExtentX = [](const ArSession *, const ArAugmentedImage *p_image, float *r_extent) { *r_extent = reinterpret_cast<const ArAugmentedImage_ *>(p_image)->extents[0]; };
+		api.ArAugmentedImage_getExtentZ = [](const ArSession *, const ArAugmentedImage *p_image, float *r_extent) { *r_extent = reinterpret_cast<const ArAugmentedImage_ *>(p_image)->extents[1]; };
+		api.ArAugmentedImage_getTrackingMethod = [](const ArSession *, const ArAugmentedImage *p_image, ArAugmentedImageTrackingMethod *r_method) { *r_method = reinterpret_cast<const ArAugmentedImage_ *>(p_image)->method; };
+
+		camera->refresh_images();
+		check(image.references == 0, "image refresh releases native trackables");
+		check(camera->images.get_trackers().size() == 1, "tracked marker registers one tracker");
+		Ref<ARImageTracker> tracker = camera->images.get_trackers().begin()->second;
+		check(tracker->get_image_id() == 1 && tracker->get_target_name() == "marker", "marker identity uses the configured index and name");
+		check(tracker->get_tracking_state() == ARImageTracker::TRACKING && tracker->get_tracking_method() == ARImageTracker::FULL_TRACKING, "marker state and method reach the tracker");
+		check(tracker->get_extents() == Vector2(0.2f, 0.1f), "marker extents are width and height");
+		check(tracker->get_transform().basis == Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)), "ARCore +Y normal and +Z down map to common +Y up and +Z out");
+		Ref<ARFramePacket> packet;
+		packet.instantiate();
+		camera->copy_images(**packet);
+		check(packet->images.size() == 1 && packet->images[0].target_name == "marker", "marker snapshot reaches the packet");
+
+		image.state = AR_TRACKING_STATE_STOPPED;
+		camera->refresh_images();
+		check(camera->images.get_trackers().empty() && tracker->get_tracking_state() == ARImageTracker::STOPPED, "stopped markers unregister and retain their stopped tracker");
+		check(image.references == 0, "stopped native marker is released");
+		changed_images.clear();
+		camera->session = nullptr;
+		camera->config = nullptr;
+		api.ArTrackable_release = no_op;
+	}
+
 	void check_anchors() {
 		mock_session_creation();
 		mock_anchors();
@@ -817,6 +912,7 @@ public:
 		check_debug_plane();
 #endif
 		check_anchors();
+		check_images();
 	}
 
 	int finish() {
@@ -841,6 +937,8 @@ static void initialize_fixture(godot::ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(ARFramePacket);
 	GDREGISTER_CLASS(ARPlaneTracker);
 	GDREGISTER_CLASS(ARAnchorTracker);
+	GDREGISTER_CLASS(ARImageTarget);
+	GDREGISTER_CLASS(ARImageTracker);
 	GDREGISTER_CLASS(ARRaycastHit);
 	GDREGISTER_CLASS(ARCoreInterface);
 	GDREGISTER_CLASS(FixtureHardwareBufferTexture);

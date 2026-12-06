@@ -27,6 +27,9 @@ signal planes_changed()
 ## Deferred: anchors were added, removed or stopped.
 signal anchors_changed()
 
+## Deferred: a configured image target became known or was removed. Use ARImageTracker.tracking_state_changed for pose availability.
+signal images_changed()
+
 ## How camera pixels and virtual objects are combined.
 enum Composition {
 	## Camera and objects share scene colour, grading and screen reads. Enable material debanding.
@@ -65,6 +68,14 @@ enum Backend {
 ## Game environment. Live settings are copied before drawing; background mode and colour are ignored.
 ## The supplied resource is not modified. Camera pixels are affected only in IN_SCENE mode.
 @export var environment: Environment
+## Reference images to find in the world. Set this before adding the view to the tree.
+## Changing targets on a running native backend restarts its session and stops old trackers.
+## Each target's physical_width must match the printed width in metres.
+@export var image_targets: Array[ARImageTarget] = []:
+	set(value):
+		image_targets = value
+		if interface != null:
+			interface.call("set_image_targets", value)
 ## Plane discovery mode, changeable while running and retained across reset.
 ## Disabling discovery preserves existing planes; their refinement differs by backend. This does not create anchors.
 @export var plane_finding_mode: PocketAR.PlaneFindingMode = PocketAR.PLANE_FINDING_DISABLED:
@@ -205,6 +216,7 @@ func _ready() -> void:
 		else:
 			interface = SyntheticARInterface.new()
 	interface.call("set_plane_finding_mode", _plane_finding_mode)
+	interface.call("set_image_targets", image_targets)
 	if interface.has_method("set_camera_quality"):
 		interface.call("set_camera_quality", camera_quality)
 	if interface.has_method("set_camera_frame_rate"):
@@ -216,6 +228,7 @@ func _ready() -> void:
 	interface.connect("session_generation_changed", _on_session_generation_changed)
 	interface.connect("planes_changed", planes_changed.emit)
 	interface.connect("anchors_changed", anchors_changed.emit)
+	interface.connect("images_changed", images_changed.emit)
 	XRServer.add_interface(interface)
 	_update_geometry()
 	if not interface.initialize():
@@ -249,7 +262,7 @@ func _process(_delta: float) -> void:
 		_update_geometry()
 
 
-## Reset an initialized session, clear presentation and planes, stop anchors, and change the generation.
+## Reset an initialized session, clear presentation and planes, stop anchors and image trackers, and change the generation.
 ## Does nothing before initialization. Game-owned content must be cleared or rebuilt by the game.
 func reset() -> void:
 	if interface != null and interface.is_initialized():
@@ -495,5 +508,42 @@ func add_anchor_node(anchor: ARAnchorTracker) -> XRAnchor3D:
 		return null
 	var node := XRAnchor3D.new()
 	node.tracker = anchor.get_tracker_name()
+	scene_root.get_parent().add_child(node)
+	return node
+
+
+## Configured image trackers that are currently known to the backend, including paused ones.
+## Returns an empty array before ready, on unsupported backends, or when no marker is in view.
+func get_image_trackers() -> Array[ARImageTracker]:
+	var result: Array[ARImageTracker] = []
+	if interface == null or not interface.has_method("get_image_trackers"):
+		return result
+	for value: Variant in interface.call("get_image_trackers") as Array:
+		var tracker := value as ARImageTracker
+		if tracker != null:
+			result.append(tracker)
+	return result
+
+
+## Return the first known image tracker whose target_name matches, or null.
+func find_image_tracker(target_name: String) -> ARImageTracker:
+	for tracker: ARImageTracker in get_image_trackers():
+		if tracker.target_name == target_name:
+			return tracker
+	return null
+
+
+## Parent a stock XRAnchor3D under the private XROrigin3D and follow an image tracker.
+## Image-local +X is right, +Y is up, and +Z points out of the marker; extents hold the
+## full width and height in metres. The node hides while the marker is not tracked;
+## disable show_when_tracked for manual visibility. Gate input and physics separately.
+## Returns null with a warning for a foreign tracker.
+func add_image_node(image: ARImageTracker) -> XRAnchor3D:
+	if interface == null or not interface.call("owns_image", image):
+		push_warning("Cannot add image node: foreign tracker.")
+		return null
+	var node := XRAnchor3D.new()
+	node.tracker = image.get_tracker_name()
+	node.show_when_tracked = true
 	scene_root.get_parent().add_child(node)
 	return node

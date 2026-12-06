@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="ARImageTarget" inherits="Resource" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A reference image for marker-based image tracking.
+	</brief_description>
+	<description>
+		Create one target per printed marker and assign the set to [member ARView.image_targets] before adding the view to the tree. ARCore and ARKit use the image's features and [member physical_width] to find its pose in the world.
+		Set [member physical_width] to the actual printed width in metres, measured along the image's horizontal axis, not the image file's pixel width. A plain, high-contrast image with distinct features and no large blank areas tracks best. Use [constant ARView.Backend.SYNTHETIC] on desktop to preview markers and [constant ARView.Backend.ARCORE] or [constant ARView.Backend.ARKIT] for live tracking.
+		Changing a running view's targets restarts the native session. Targets with missing textures or non-positive widths are skipped with a warning; backend diagnostics list the rejected targets.
+	</description>
+	<members>
+		<member name="physical_width" type="float" setter="set_physical_width" getter="get_physical_width" default="0.2">
+			Printed marker width in metres. Must be finite and positive.
+		</member>
+		<member name="target_name" type="String" setter="set_target_name" getter="get_target_name" default="&quot;&quot;">
+			Game-facing name reported by [ARImageTracker.target_name]. Use an empty name for a generated one.
+		</member>
+		<member name="texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Reference image pixels. The same image is expected to be visible in the real world at [member physical_width].
+		</member>
+	</members>
+</class>

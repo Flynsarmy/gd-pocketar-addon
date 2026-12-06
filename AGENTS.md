@@ -88,7 +88,8 @@ Source checkouts contain no compiled libraries. Build before opening either proj
 - `harness/addons/pocketar/`: ARView, shaders, extension descriptor, plane visualizer and editor export plugin.
 - `harness/addons/pocketar/bin/`: generated libraries, XCFrameworks and AARs; ignored by Git.
 - `harness/suites/`: rendering assertions and scripted replay fixtures.
-- `samples/tap_to_place/`: standalone game example, with a relative symlink to the addon and its own desktop table fixture.
+- `samples/tap_to_place/`: standalone plane-placement game example, with a relative symlink to the addon and its own desktop table fixture.
+- `samples/image_tracking/`: printed-marker sample with two marker images, a desktop synthetic preview and the same addon symlink.
 - `android/`: Godot v2 Kotlin plugin and AAR Gradle project.
 - `tests/native/`: standalone C++ numerical, resource and fixture parser tests.
 - `tests/headless/`: GDScript suites and mocked native ARCore fixtures.
@@ -123,6 +124,12 @@ terms for Godot's LOD and shadow calculations. The quarter turn belongs to the
 display-oriented camera pose; `set_pose()` and `physical_camera_transform` remain
 in the physical image-camera basis. Rays invert the full projection, never camera half-extents.
 Calibration, UVs and coordinate conventions follow [ARFramePacket](doc_classes/ARFramePacket.xml).
+
+Image tracking uses `ARImageTarget` resources configured on `ARView.image_targets`
+before startup. Native backends publish `ARImageTracker` instances and copied
+`packet.images`; marker-local +X is right, +Y is up and +Z points out of the
+surface. Trackers are transient: they pause with tracking loss and are removed
+when the marker is lost or the session generation changes.
 
 The current packet is applied on `SceneTree.process_frame` before node `_process`
 callbacks, with another check at `frame_pre_draw` for packets replaced later in
